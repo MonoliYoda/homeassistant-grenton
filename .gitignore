@@ -1,0 +1,16 @@
+# Private house data: CLU dumps, project files, manuals, screenshots
+local/
+*.omp
+properties.xml
+
+# Secrets
+.env
+*.ppk
+
+# Python / tooling
+__pycache__/
+*.pyc
+.venv/
+venv/
+.trunk/
+.vscode/
