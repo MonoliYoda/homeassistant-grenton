@@ -1,18 +1,10 @@
 {
   "domain": "grenton",
-  "name": "grenton",
-  "version": "0.0.1",
-  "codeowners": [
-    "@MonoliYoda"
-  ],
+  "name": "Grenton",
+  "codeowners": ["@MonoliYoda"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://www.home-assistant.io/integrations/grenton",
-  "homekit": {},
-  "iot_class": "local_push",
-  "requirements": [
-    "pycryptodome==3.20.0"
-  ],
-  "ssdp": [],
-  "zeroconf": []
+  "iot_class": "local_polling",
+  "requirements": ["pycryptodome==3.20.0"],
+  "version": "1.0.1"
 }

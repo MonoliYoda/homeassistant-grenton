@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Grenton CLU",
+        "description": "Enter the CLU address and the project cipher key and IV (base64, from Object Manager → project properties).",
+        "data": {
+          "host": "Host",
+          "encryption_key": "Encryption key",
+          "init_vector": "Initialization vector"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect",
+      "invalid_auth": "Invalid key or IV",
+      "unknown": "Unexpected error"
+    },
+    "abort": {
+      "already_configured": "Device is already configured"
+    }
+  }
+}
