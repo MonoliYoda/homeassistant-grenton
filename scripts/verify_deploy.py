@@ -25,9 +25,12 @@ fails (exit 1) if, compared with the snapshot:
   Assistant started (the open recorder run) until now, or has no state
   recorded since the start.
 
-Unique IDs not in the snapshot are listed as new, not failures. ``unknown``
-states are warnings. Running ``verify`` less than two minutes after the start
-exits 2 without a verdict.
+Entities disabled in the registry (``disabled_by`` set, such as the
+disabled-by-default diagnostics) record no state: they are listed as
+``(disabled)`` and skip the last check (state), while the identity and unit
+checks still apply. Unique IDs not in the snapshot are listed as new, not
+failures. ``unknown`` states are warnings. Running ``verify`` less than two
+minutes after the start exits 2 without a verdict.
 
 ``rates`` prints, for every ``grenton`` entity, the state rows the recorder
 wrote from two minutes after Home Assistant started until now, per minute,
@@ -187,6 +190,7 @@ def cmd_verify(name: str) -> int:
     now = time.time()
     failures: list[str] = []
     warnings: list[str] = []
+    disabled: list[str] = []
 
     with connect() as db:
         start = ha_start(db)
@@ -203,24 +207,31 @@ def cmd_verify(name: str) -> int:
 
         for uid in sorted(entries):
             entity_id = entries[uid]["entity_id"]
-            state = latest_state(db, entity_id)
-            if state is None:
-                print(f"{uid:<14} {entity_id:<48} {'(no state)':<14}")
-                failures.append(f"{uid}: no recorded state")
-                continue
-            age = now - state["updated"]
             tag = "" if uid in snap else "  NEW"
-            print(f"{uid:<14} {entity_id:<48} {state['state']:<14} {age:>7.0f} s{tag}")
-
-            if state["updated"] < start:
-                failures.append(f"{uid}: no state recorded since the start")
-            seen = states_since(db, entity_id, start + GRACE)
-            if "unavailable" in seen:
-                failures.append(
-                    f"{uid}: unavailable more than {GRACE:.0f} s after the start"
+            if entries[uid].get("disabled_by"):
+                # A disabled entity records no state: check its identity only.
+                print(f"{uid:<14} {entity_id:<48} {'(disabled)':<14}{tag}")
+                disabled.append(uid)
+            else:
+                state = latest_state(db, entity_id)
+                if state is None:
+                    print(f"{uid:<14} {entity_id:<48} {'(no state)':<14}")
+                    failures.append(f"{uid}: no recorded state")
+                    continue
+                age = now - state["updated"]
+                print(
+                    f"{uid:<14} {entity_id:<48} {state['state']:<14} {age:>7.0f} s{tag}"
                 )
-            elif state["state"] == "unknown":
-                warnings.append(f"{uid}: state is unknown")
+
+                if state["updated"] < start:
+                    failures.append(f"{uid}: no state recorded since the start")
+                seen = states_since(db, entity_id, start + GRACE)
+                if "unavailable" in seen:
+                    failures.append(
+                        f"{uid}: unavailable more than {GRACE:.0f} s after the start"
+                    )
+                elif state["state"] == "unknown":
+                    warnings.append(f"{uid}: state is unknown")
 
             if uid not in snap:
                 continue
@@ -244,7 +255,8 @@ def cmd_verify(name: str) -> int:
 
     new = sorted(set(entries) - set(snap))
     print(
-        f"\n{len(entries)} entities: {len(snap)} in snapshot {name!r}, {len(new)} new"
+        f"\n{len(entries)} entities: {len(snap)} in snapshot {name!r}, "
+        f"{len(new)} new, {len(disabled)} disabled"
     )
     for line in warnings:
         print(f"WARN {line}")

@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.0
+
+New entity types for analog outputs, roller shutters, digital inputs and
+voltages, and a service to call CLU functions. Existing entities keep their
+unique IDs, entity IDs, names and units.
+
+- **Analog outputs (0–10 V) are numbers**, in volts, settable in 0.1 V steps.
+- **An analog output can be a fan instead.** In the integration's options
+  (Configure), pick the outputs that drive a fan's 0–10 V speed input, such as
+  a ventilation unit. The fan runs in 10 % steps (1–10 V); Off writes 0 V,
+  which many units treat as "follow your own panel". The state always follows
+  the CLU, so a change made on the CLU side shows at once. Saving the choice
+  reloads the integration and moves the output between number and fan.
+- **Roller shutters are covers** with open, close, stop and set position
+  (100 = fully open, as in Grenton). Open and close run the motor for the
+  shutter's own MaxTime.
+- **Digital inputs are binary sensors**, on while the input is closed.
+- **Analog inputs are voltage sensors** (V). Module supply voltages are added
+  too, as diagnostic sensors that are disabled until you enable them.
+- **`grenton.call` service** (administrators only) runs one Lua call on the
+  CLU, such as a user function or `OBJECT:method(...)`, and returns its reply.
+  It is never retried.
+
 ## 1.1.1
 
 Quieter, cleaner sensor history. Entity IDs, names and units are unchanged.
