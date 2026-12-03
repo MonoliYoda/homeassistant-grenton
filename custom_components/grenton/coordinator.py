@@ -4,13 +4,18 @@ Entities declare the ``(object, feature)`` pairs they read; the coordinator
 reads them together in as few ``fetchValues`` calls as the CLU's request size
 allows, every ``POLL_INTERVAL``. A value the CLU reports as ``nil`` (a removed
 object, an unknown feature) is stored as ``None``: "no value", never a reading.
+
+The client releases its lock between ``fetchValues`` chunks, so a write and its
+read-back can land in the middle of a poll. Every value set outside the poll is
+stamped with a generation number, and a poll keeps any value stamped after it
+started instead of the older one it read itself.
 """
 
 from __future__ import annotations
 
 import logging
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from homeassistant.config_entries import ConfigEntry
@@ -76,6 +81,9 @@ class GrentonCoordinator(DataUpdateCoordinator[GrentonValues]):
         self.project = project
         self._pairs: Counter[Pair] = Counter()
         self._primed = False
+        self._generation = 0
+        self._stamps: dict[Pair, int] = {}
+        """Generation at which each pair was last set outside the poll."""
 
     @property
     def pairs(self) -> list[Pair]:
@@ -105,15 +113,26 @@ class GrentonCoordinator(DataUpdateCoordinator[GrentonValues]):
         """Whether every pair has been read at least once (even as ``None``)."""
         return self.data is not None and all(p in self.data for p in pairs)
 
+    @callback
+    def async_set_values(self, values: Mapping[Pair, LuaValue]) -> None:
+        """Merge values obtained outside the poll and update listeners.
+
+        A poll already in flight will not overwrite them with what it read
+        before they were set.
+        """
+        self._generation += 1
+        for pair in values:
+            self._stamps[pair] = self._generation
+        self.async_set_updated_data({**(self.data or {}), **values})
+
     async def async_refresh_pairs(self, pairs: Iterable[Pair]) -> None:
         """Read ``pairs`` now (e.g. after a write) and update listeners."""
         wanted = list(pairs)
         values = await self.client.fetch_values(wanted)
-        self.async_set_updated_data(
-            {**(self.data or {}), **dict(zip(wanted, values, strict=True))}
-        )
+        self.async_set_values(dict(zip(wanted, values, strict=True)))
 
     async def _async_update_data(self) -> GrentonValues:
+        started = self._generation
         pairs = self.pairs
         if not self._primed:
             # The first refresh runs during setup, before any entity has
@@ -132,4 +151,9 @@ class GrentonCoordinator(DataUpdateCoordinator[GrentonValues]):
         except GrentonError as err:
             raise UpdateFailed(f"Error reading values from the CLU: {err}") from err
         self._primed = True
-        return dict(zip(pairs, values, strict=True))
+        polled = dict(zip(pairs, values, strict=True))
+        if self.data:
+            for pair, stamp in self._stamps.items():
+                if stamp > started and pair in polled and pair in self.data:
+                    polled[pair] = self.data[pair]
+        return polled

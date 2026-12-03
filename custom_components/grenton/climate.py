@@ -1,40 +1,85 @@
-import logging
+"""Climate: Grenton thermostats (virtual objects on the CLU).
+
+The mode and preset mapping is the one the integration had before the rewrite:
+
+- State (F6) off → ``off``.
+- Mode (F8) 0, "use PointValue" → ``heat``, preset ``home``.
+- Mode 1, holiday mode → ``auto``, preset ``away``.
+- Mode 2, auto mode (schedule) → ``auto``, preset ``home``.
+- Any other mode (3, heat-up) keeps the mode and preset last shown.
+
+The target shown is the PointValue (F3) in ``heat`` and the thermostat's own
+TargetTemp (F12) in ``auto``.
+"""
+
+from __future__ import annotations
+
 from typing import Any
-from .const import DOMAIN
+
+from homeassistant.components.climate import (
+    PRESET_AWAY,
+    PRESET_HOME,
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACAction,
+    HVACMode,
+)
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.components.climate import ClimateEntity, HVACMode, HVACAction, ClimateEntityFeature, PRESET_AWAY, PRESET_HOME
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-_LOGGER = logging.getLogger(__name__)
+from .coordinator import GrentonConfigEntry, GrentonCoordinator
+from .entity import GrentonEntity
+from .objects import GrentonObject, ObjectClass
+from .protocol import LuaValue, to_lua
 
-GRENTON_STATE_ATTR = 6
-GRENTON_MODE_ATTR = 8
-GRENTON_POINT_VALUE_ATTR = 3
-GRENTON_AWAY_VALUE_ATTR = 4
+PARALLEL_UPDATES = 0
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up the thermostats from a config entry."""
-    _LOGGER.debug("Setting up thermostats from config entry")
+# Thermostat features (read) and set() indices.
+POINT_VALUE = 3
+"""Set point used in mode 0; ``set(3, °C)``."""
+HOLIDAY_VALUE = 4
+"""Set point used in holiday mode; ``set(4, °C)``."""
+STATE = 6
+"""On (1) or off (0); ``set(6, 0|1)``."""
+MODE = 8
+"""0 use PointValue, 1 holiday, 2 auto (schedule), 3 heat-up; ``set(8, mode)``."""
+TARGET_TEMP = 12
+"""The set point the thermostat is currently regulating to."""
+CONTROL_OUT = 13
+"""Non-zero while the thermostat calls for heat."""
+CURRENT_TEMP = 14
 
-    client = hass.data[DOMAIN][config_entry.entry_id]['client']
-    # Get list of connected modules
-    modules = await client.list_modules()
+MODE_POINT_VALUE = 0
+MODE_AUTO = 2
 
-    thermostats = []
-    for module in modules:
-        # Check if the module has thermostat capability
-        if module['type'] == 'thermostat':
-            new_thermostat = GrentonThermostat(client, module)
-            thermostats.append(new_thermostat)
+HOLIDAY_START = 5
+"""``execute(5)``: holiday mode on."""
+HOLIDAY_STOP = 6
+"""``execute(6)``: holiday mode off."""
 
-    if thermostats:
-        _LOGGER.debug("Adding thermostat entities")
-        async_add_entities(thermostats)
-    else:
-        _LOGGER.debug("No thermostat entities available")
 
-class GrentonThermostat(ClimateEntity):
-    """Representation of a thermostat."""
-    _attr_has_entity_name = True
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: GrentonConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data.coordinator
+    async_add_entities(
+        GrentonThermostat(coordinator, obj)
+        for obj in coordinator.project.of_class(ObjectClass.THERMOSTAT)
+    )
+
+
+def _number(value: LuaValue) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return value
+
+
+class GrentonThermostat(GrentonEntity, ClimateEntity):
+    """A thermostat. Unique ID: the object id (frozen)."""
+
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.PRESET_MODE
@@ -42,87 +87,79 @@ class GrentonThermostat(ClimateEntity):
         | ClimateEntityFeature.TURN_OFF
     )
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_hvac_mode = HVACMode.OFF
-    _attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF, HVACMode.AUTO]
-    _attr_preset_mode = PRESET_HOME
-    _attr_preset_modes = [PRESET_HOME, PRESET_AWAY]
 
-    def __init__(self, client, module):
-        """Initialize the thermostat."""
-        self._client = client
-        self._module = module
-        self._name = module['name']
-        self._attr_unique_id = module['id']
-        self._state = None
+    def __init__(self, coordinator: GrentonCoordinator, obj: GrentonObject) -> None:
+        super().__init__(coordinator, obj)
+        self._attr_hvac_modes = [HVACMode.HEAT, HVACMode.OFF, HVACMode.AUTO]
+        self._attr_preset_modes = [PRESET_HOME, PRESET_AWAY]
+        self._attr_hvac_mode = HVACMode.OFF
+        self._attr_preset_mode = PRESET_HOME
+        self._update_from_values()
 
-    @property
-    def name(self):
-        """Return the name of the thermostat."""
-        return self._name
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._update_from_values()
+        super()._handle_coordinator_update()
 
-    @property
-    def is_on(self):
-        """Return true if the thermostat is on."""
-        return self._state == 'on'
-
-    async def async_set_temperature(self, **kwargs: Any) -> None:
-        """Set new target temperature."""
-        if (temp := kwargs.get(ATTR_TEMPERATURE)) is not None:
-            if self._attr_preset_mode == PRESET_AWAY:
-                await self._client.set_module_value(self._module['id'], GRENTON_AWAY_VALUE_ATTR, temp)
-            else:
-                if self._attr_hvac_mode == HVACMode.AUTO:
-                    await self.async_set_hvac_mode(HVACMode.HEAT)
-                await self._client.set_module_value(self._module['id'], GRENTON_POINT_VALUE_ATTR, temp)
-            self._attr_target_temperature = temp
-
-    async def async_update(self) -> None:
-        state = await self._client.get_thermo_values(self._module['id'])
-        self._attr_current_temperature = state['currentTemp']
-
-        self._attr_target_temperature = state['setTemp']
-        if state['on']:
-            if state['controlOut']:
-                self._attr_hvac_action = HVACAction.HEATING
-            else:
-                self._attr_hvac_action = HVACAction.IDLE
-            if state['mode'] == 0:
-                self._attr_hvac_mode = HVACMode.HEAT
-                self._attr_preset_mode = PRESET_HOME
-            if state['mode'] == 1:
-                self._attr_hvac_mode = HVACMode.AUTO
-                self._attr_preset_mode = PRESET_AWAY
-                self._attr_target_temperature = state['targetTemp']
-            if state['mode'] == 2:
-                self._attr_hvac_mode = HVACMode.AUTO
-                self._attr_preset_mode = PRESET_HOME
-                self._attr_target_temperature = state['targetTemp']
-        else:
+    def _update_from_values(self) -> None:
+        """Map the thermostat's features onto Home Assistant's climate model."""
+        self._attr_current_temperature = _number(self.feature(CURRENT_TEMP))
+        self._attr_target_temperature = _number(self.feature(POINT_VALUE))
+        state = _number(self.feature(STATE))
+        if state is None:
+            self._attr_hvac_mode = None
+            self._attr_hvac_action = None
+            return
+        if not state:
             self._attr_hvac_mode = HVACMode.OFF
             self._attr_hvac_action = HVACAction.OFF
+            return
+        heating = bool(_number(self.feature(CONTROL_OUT)))
+        self._attr_hvac_action = HVACAction.HEATING if heating else HVACAction.IDLE
+        match _number(self.feature(MODE)):
+            case 0:
+                self._attr_hvac_mode = HVACMode.HEAT
+                self._attr_preset_mode = PRESET_HOME
+            case 1:
+                self._attr_hvac_mode = HVACMode.AUTO
+                self._attr_preset_mode = PRESET_AWAY
+                self._attr_target_temperature = _number(self.feature(TARGET_TEMP))
+            case 2:
+                self._attr_hvac_mode = HVACMode.AUTO
+                self._attr_preset_mode = PRESET_HOME
+                self._attr_target_temperature = _number(self.feature(TARGET_TEMP))
 
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        if (temperature := kwargs.get(ATTR_TEMPERATURE)) is None:
+            return
+        if self._attr_preset_mode == PRESET_AWAY:
+            await self._async_set(HOLIDAY_VALUE, temperature)
+            return
+        if self._attr_hvac_mode == HVACMode.AUTO:
+            await self.async_set_hvac_mode(HVACMode.HEAT)
+        await self._async_set(POINT_VALUE, temperature)
 
     async def async_turn_on(self) -> None:
-        await self._client.set_module_value(self._module['id'], GRENTON_STATE_ATTR, 1)
+        await self._async_set(STATE, 1)
 
     async def async_turn_off(self) -> None:
-        await self._client.set_module_value(self._module['id'], GRENTON_STATE_ATTR, 0)
+        await self._async_set(STATE, 0)
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         if hvac_mode == HVACMode.OFF:
-            await self._client.set_module_value(self._module['id'], GRENTON_STATE_ATTR, 0)
-        else:
-            await self._client.set_module_value(self._module['id'], GRENTON_STATE_ATTR, 1)
-            if hvac_mode == HVACMode.HEAT:
-                await self._client.set_module_value(self._module['id'], GRENTON_MODE_ATTR, 0)
-                await self.async_set_preset_mode(PRESET_HOME)
-            if hvac_mode == HVACMode.AUTO:
-                await self._client.set_module_value(self._module['id'], GRENTON_MODE_ATTR, 2)
-                await self.async_set_preset_mode(PRESET_HOME)
+            await self._async_set(STATE, 0)
+            return
+        await self._async_set(STATE, 1)
+        if hvac_mode == HVACMode.HEAT:
+            await self._async_set(MODE, MODE_POINT_VALUE)
+            await self.async_set_preset_mode(PRESET_HOME)
+        elif hvac_mode == HVACMode.AUTO:
+            await self._async_set(MODE, MODE_AUTO)
+            await self.async_set_preset_mode(PRESET_HOME)
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        if preset_mode == PRESET_AWAY:
-            await self._client.set_thermo_away_mode(self._module['id'], True)
-        else:
-            await self._client.set_thermo_away_mode(self._module['id'], False)
+        command = HOLIDAY_START if preset_mode == PRESET_AWAY else HOLIDAY_STOP
+        await self._async_call(f"execute({command})")
 
+    async def _async_set(self, index: int, value: int | float) -> None:
+        await self._async_call(f"set({index}, {to_lua(value)})")

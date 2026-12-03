@@ -4,13 +4,6 @@
 [tool.ruff]
 target-version = "py313"
 line-length = 88
-# Legacy code that later stages of the async rewrite replace. Each stage removes
-# its own entries when it rewrites the file; nothing new is ever added here.
-extend-exclude = [
-    "custom_components/grenton/sensor.py",       # Stage 5
-    "custom_components/grenton/light.py",        # Stage 5
-    "custom_components/grenton/climate.py",      # Stage 5
-]
 
 [tool.ruff.lint]
 select = [

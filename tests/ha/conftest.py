@@ -50,6 +50,14 @@ def clu_values() -> dict[str, dict[int, LuaValue]]:
         "DOU0003": {0: 0},
         "DOU0004": {0: 1},
         "DOU0005": {0: 0},
+        # LEDRGB: R, G, B, W levels.
+        "LED0001": {3: 255, 4: 0, 5: 128, 15: 0},
+        # Thermostat: PointValue, State, Mode, TargetTemp, ControlOut, CurrentTemp.
+        "THE0001": {3: 21.5, 6: 1, 8: 0, 12: 21.5, 13: 1, 14: 20.5},
+        "THE0002": {3: 20, 6: 0, 8: 2, 12: 18, 13: 0, 14: 19.5},
+        "PAN0001": {0: 21.5},
+        "PAN0002": {0: 40},
+        "ONE0001": {0: 19.25},
     }
 
 

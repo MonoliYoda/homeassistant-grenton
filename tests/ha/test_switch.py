@@ -107,7 +107,8 @@ async def test_poll_reads_only_declared_pairs(
     hass: HomeAssistant, fake_clu: FakeClu, loaded_entry: MockConfigEntry
 ) -> None:
     coordinator = loaded_entry.runtime_data.coordinator
-    assert sorted(coordinator.pairs) == sorted((uid, 0) for uid in EXPECTED)
+    switch_pairs = [p for p in coordinator.pairs if p[0].startswith("DOU")]
+    assert sorted(switch_pairs) == sorted((uid, 0) for uid in EXPECTED)
 
     fake_clu.requests.clear()
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))

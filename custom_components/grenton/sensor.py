@@ -1,71 +1,82 @@
-import logging
-from .const import DOMAIN
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+"""Sensors: touch-panel temperature and light, 1-Wire temperature."""
 
-_LOGGER = logging.getLogger(__name__)
+from __future__ import annotations
 
-# Import your Python client here
-from .grenton import GrentonClient
+from dataclasses import dataclass
 
-# Define constants for sensor types
-SENSOR_TYPES = {
-    'touch_senstemp': ['Temperature', '°C'],
-    '1w_temp': ['Temperature', '°C'],
-    'touch_senslight': ['Light', '%']
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from .coordinator import GrentonConfigEntry, GrentonCoordinator
+from .entity import GrentonEntity
+from .objects import GrentonObject, ObjectClass
+
+PARALLEL_UPDATES = 0
+
+VALUE = 0
+"""Feature 0 of every sensor class: the reading."""
+
+
+@dataclass(frozen=True, slots=True)
+class SensorKind:
+    """How one object class becomes a sensor."""
+
+    suffix: str
+    """Appended to the object name, as before the rewrite (frozen)."""
+    unit: str
+    """Unit of measurement (frozen: a change starts a new statistics series)."""
+    device_class: SensorDeviceClass | None
+
+
+SENSOR_KINDS: dict[int, SensorKind] = {
+    ObjectClass.PANEL_SENS_TEMP: SensorKind(
+        "Temperature", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE
+    ),
+    ObjectClass.ONEWIRE_SENSOR: SensorKind(
+        "Temperature", UnitOfTemperature.CELSIUS, SensorDeviceClass.TEMPERATURE
+    ),
+    ObjectClass.PANEL_SENS_LIGHT: SensorKind("Light", PERCENTAGE, None),
 }
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
-    """Set up the switches from a config entry."""
-    _LOGGER.debug("Setting up sensors from config entry")
 
-    client = hass.data[DOMAIN][config_entry.entry_id]['client']
-    # Get list of connected modules
-    modules = await client.list_modules()
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: GrentonConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    coordinator = entry.runtime_data.coordinator
+    async_add_entities(
+        GrentonSensor(coordinator, obj, SENSOR_KINDS[obj.cls])
+        for obj in coordinator.project.of_class(*SENSOR_KINDS)
+    )
 
-    sensors = []
-    for module in modules:
-        # Check if the module has switch capability
-        if module['type'] in SENSOR_TYPES:
-            new_sensor = GrentonSensor(client, module)
-            sensors.append(new_sensor)
 
-    if sensors:
-        _LOGGER.debug("Adding sensors entities")
-        async_add_entities(sensors)
-    else:
-        _LOGGER.debug("No sensors entities available")
+class GrentonSensor(GrentonEntity, SensorEntity):
+    """A measuring object. Unique ID: the object id (frozen).
 
-class GrentonSensor(SensorEntity):
-    """Representation of a sensor."""
-    _attr_has_entity_name = True
-    _attr_state_class: SensorStateClass = SensorStateClass.MEASUREMENT
+    Named ``<object name> <Temperature|Light>`` and measured in ``°C`` or
+    ``%``, exactly as before the rewrite.
+    """
 
-    def __init__(self, client, module):
-        """Initialize the sensor."""
-        self._client = client
-        self._module = module
-        self._sensor_type = module['type']
-        self._name = f"{module['name']} {SENSOR_TYPES[module['type']][0]}"
-        self._attr_unique_id = module['id']
-        self._state = None
-        self._unit_of_measurement = SENSOR_TYPES[module['type']][1]
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self, coordinator: GrentonCoordinator, obj: GrentonObject, kind: SensorKind
+    ) -> None:
+        super().__init__(coordinator, obj, pairs=[(obj.id, VALUE)])
+        self._attr_name = f"{obj.name or obj.id} {kind.suffix}"
+        self._attr_native_unit_of_measurement = kind.unit
+        self._attr_device_class = kind.device_class
 
     @property
-    def name(self):
-        """Return the name of the sensor."""
-        return self._name
-
-    @property
-    def state(self):
-        """Return the state of the sensor."""
-        return self._state
-
-    @property
-    def unit_of_measurement(self):
-        """Return the unit of measurement."""
-        return self._unit_of_measurement
-
-    async def async_update(self):
-        """Fetch new state data for the sensor."""
-        _LOGGER.debug("Updating sensor: %s", self._name)
-        self._state = await self._client.get_sensor_value(self._module['id'])
+    def native_value(self) -> float | None:
+        value = self.feature(VALUE)
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return None
+        return value

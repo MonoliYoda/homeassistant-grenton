@@ -34,7 +34,12 @@ from .objects import (
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.SWITCH]
+PLATFORMS: list[Platform] = [
+    Platform.CLIMATE,
+    Platform.LIGHT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 type CachedFiles = dict[str, str]
 """``om_lua`` and ``config_json``, each the raw file in base64."""
