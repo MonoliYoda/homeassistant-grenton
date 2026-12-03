@@ -7,11 +7,6 @@ line-length = 88
 # Legacy code that later stages of the async rewrite replace. Each stage removes
 # its own entries when it rewrites the file; nothing new is ever added here.
 extend-exclude = [
-    "custom_components/grenton/__init__.py",     # Stage 4
-    "custom_components/grenton/config_flow.py",  # Stage 4
-    "custom_components/grenton/const.py",        # Stage 4
-    "custom_components/grenton/grenton.py",      # Stage 4 (deleted)
-    "custom_components/grenton/switch.py",       # Stage 4
     "custom_components/grenton/sensor.py",       # Stage 5
     "custom_components/grenton/light.py",        # Stage 5
     "custom_components/grenton/climate.py",      # Stage 5
