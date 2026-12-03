@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
 from homeassistant.const import (
     ATTR_ENTITY_ID,
@@ -17,13 +15,10 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.grenton.const import DOMAIN
+from tests.ha.conftest import wait_for
 from tests.lib.fake_clu import Call, FakeClu
 from tests.lib.fake_tftp import FakeTftp
 
@@ -87,37 +82,32 @@ async def test_existing_registry_entry_is_kept(
     assert await hass.config_entries.async_unload(config_entry.entry_id)
 
 
-async def test_state_follows_poll(
+async def test_state_follows_push(
     hass: HomeAssistant, fake_clu: FakeClu, loaded_entry: MockConfigEntry
 ) -> None:
     assert hass.states.get("switch.relay_hall").state == STATE_ON
     assert hass.states.get("switch.light_porch").state == STATE_OFF
 
-    fake_clu.objects["DOU0001"][0] = 0
-    fake_clu.objects["DOU0005"][0] = None
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
-    await hass.async_block_till_done(wait_background_tasks=True)
+    fake_clu.set_value("DOU0001", 0, 0)
+    fake_clu.set_value("DOU0005", 0, None)
+    await wait_for(
+        hass, lambda: hass.states.get("switch.light_porch").state != STATE_OFF
+    )
 
     assert hass.states.get("switch.relay_hall").state == STATE_OFF
     # nil from the CLU is "no value", not a reading.
     assert hass.states.get("switch.light_porch").state == STATE_UNKNOWN
 
 
-async def test_poll_reads_only_declared_pairs(
+async def test_subscribes_only_declared_pairs(
     hass: HomeAssistant, fake_clu: FakeClu, loaded_entry: MockConfigEntry
 ) -> None:
     coordinator = loaded_entry.runtime_data.coordinator
     switch_pairs = [p for p in coordinator.pairs if p[0].startswith("DOU")]
     assert sorted(switch_pairs) == sorted((uid, 0) for uid in EXPECTED)
 
-    fake_clu.requests.clear()
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
-    await hass.async_block_till_done(wait_background_tasks=True)
-
-    fetches = [r.lua for r in fake_clu.requests if r.lua and "fetchValues" in r.lua]
-    assert len(fetches) == 1
-    for uid in EXPECTED:
-        assert f"{{{uid},0}}" in fetches[0]
+    subscribed = [p for sub in fake_clu.subscriptions.values() for p in sub.pairs]
+    assert sorted(subscribed) == sorted(coordinator.pairs)
 
 
 async def test_unavailable_when_clu_silent(

@@ -41,6 +41,11 @@ class GrentonEntity(CoordinatorEntity[GrentonCoordinator]):
         self._attr_unique_id = obj.id
         self._attr_name = obj.name or obj.id
 
+    @property
+    def available(self) -> bool:
+        """Unavailable while the subscription carrying its values is unanswered."""
+        return super().available and self.coordinator.pairs_available(self._pairs)
+
     def feature(self, index: int) -> LuaValue:
         """The object's last value of feature ``index``; ``None`` if none."""
         return self.coordinator.value((self._object.id, index))
@@ -65,7 +70,7 @@ class GrentonEntity(CoordinatorEntity[GrentonCoordinator]):
         try:
             await self.coordinator.async_refresh_pairs(self._pairs)
         except GrentonError as err:
-            # The write went through; the next poll picks the new value up.
+            # The write went through; the CLU pushes the new value.
             self.coordinator.logger.debug(
                 "Read-back after %s:%s failed: %s", self._object_id, method, err
             )

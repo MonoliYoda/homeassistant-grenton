@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 import pytest
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
@@ -23,12 +21,9 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from tests.ha.conftest import wait_for
 from tests.lib.fake_clu import Call, FakeClu
 
 # unique ID → (entity_id, friendly name); the fixture's one LEDRGB object.
@@ -78,13 +73,15 @@ async def test_brightness_per_channel(
     }
 
 
-async def test_state_follows_poll(
+async def test_state_follows_push(
     hass: HomeAssistant, fake_clu: FakeClu, loaded_entry: MockConfigEntry
 ) -> None:
     fake_clu.objects["LED0001"][15] = 64.4
-    fake_clu.objects["LED0001"][3] = None
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
-    await hass.async_block_till_done(wait_background_tasks=True)
+    fake_clu.set_value("LED0001", 3, None)
+    await wait_for(
+        hass,
+        lambda: hass.states.get("light.x100000003_ledrgb_01_r").state == STATE_UNKNOWN,
+    )
 
     white = hass.states.get("light.x100000003_ledrgb_01_w")
     assert white.state == STATE_ON

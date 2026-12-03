@@ -73,11 +73,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrentonConfigEntry) -> b
         client=client, project=project, coordinator=coordinator
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await coordinator.async_start_push()
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: GrentonConfigEntry) -> bool:
-    """Unload platforms, stop polling and release the socket."""
+    """Unload platforms, end the push subscriptions and release the socket."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         await entry.runtime_data.coordinator.async_shutdown()

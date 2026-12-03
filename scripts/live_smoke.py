@@ -6,8 +6,12 @@ container from the Home Assistant image, with Home Assistant's ``.storage``
 mounted read-only at ``/storage``.
 
 It never calls ``set`` or ``execute``. The only state it creates on the CLU is
-one ``clientRegister`` subscription, destroyed before it exits. It prints
-counts only: no object IDs, names, values, addresses or keys. Errors are
+two ``clientRegister`` subscriptions, one after the other, each destroyed
+before the next step. The second is watched for about 80 s to prove that a
+renewal with the same cookie keeps pushes coming past the CLU's 60 s lapse
+without starting a second stream; it includes the CLU's clock (feature 13 of
+the CLU object, Unix time), so it pushes once a second. It prints counts and
+timings only: no object IDs, names, values, addresses or keys. Errors are
 reported by exception type alone, because client error messages quote the
 Lua call (object IDs) and the CLU address.
 
@@ -22,6 +26,7 @@ import secrets
 import sys
 import time
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 
 from grenton.client import GrentonClient
@@ -29,12 +34,22 @@ from grenton.objects import (
     CONFIG_JSON_PATH,
     IN_SCOPE_CLASSES,
     OM_LUA_PATH,
+    ObjectClass,
+    Project,
     parse_project,
 )
 from grenton.protocol import GrentonCipher, Pair, fetch_values_call
 from grenton.tftp import read_clu_file
 
 STORAGE = Path("/storage/core.config_entries")
+
+CLU_CLOCK = 13
+"""Feature of the CLU object holding its Unix time; changes every second."""
+LAPSE = 60.0
+"""Seconds after which the CLU drops a subscription that is not renewed."""
+RENEW_AT = 30.0
+WATCH_FOR = 75.0
+AFTER_DESTROY = 3.0
 
 
 def _entry() -> dict[str, str]:
@@ -161,6 +176,105 @@ async def run(smoke: Smoke) -> None:
                 # Not fatal if nothing was registered; the CLU stays silent.
                 if registered:
                     smoke.error("clientDestroy", err)
+
+        await watch_push(smoke, client, project, pairs)
+
+
+async def watch_push(
+    smoke: Smoke, client: GrentonClient, project: Project, pairs: list[Pair]
+) -> None:
+    """Register one chunk, renew it once with the same cookie, watch, destroy."""
+    clu = next(project.of_class(ObjectClass.CLU), None)
+    if not smoke.check("CLU object in om.lua", clu is not None):
+        return
+    clock: Pair = (clu.id, CLU_CLOCK)
+    try:
+        first = (await client.fetch_values([clock]))[0]
+        await asyncio.sleep(1.5)
+        second = (await client.fetch_values([clock]))[0]
+    except Exception as err:
+        smoke.error("CLU clock", err)
+        return
+    ticking = isinstance(first, int | float) and isinstance(second, int | float)
+    if not smoke.check("CLU clock ticks", ticking and second > first):
+        return
+
+    chunk = client.chunk_for_register([clock, *pairs])[0]
+    cookie = secrets.randbelow(2**31 - 1) + 1
+    pushes: list[float] = []
+    bad_length = 0
+    strays = 0
+
+    def on_push(push_cookie: int, values: list[object]) -> None:
+        nonlocal bad_length, strays
+        if push_cookie != cookie:
+            strays += 1
+            return
+        pushes.append(time.monotonic())
+        if len(values) != len(chunk):
+            bad_length += 1
+
+    client.on_push = on_push
+    started = time.monotonic()
+    destroyed: float | None = None
+    try:
+        try:
+            await client.client_register(cookie, chunk)
+        except Exception as err:
+            smoke.error("push: clientRegister", err)
+            return
+        await asyncio.sleep(max(0.0, started + RENEW_AT - time.monotonic()))
+        renewed = time.monotonic()
+        try:
+            current = await client.client_register(cookie, chunk)
+            smoke.check(
+                "push: renewal with the same cookie",
+                len(current) == len(chunk),
+                f"at {renewed - started:.1f} s, {len(chunk)} pairs",
+            )
+        except Exception as err:
+            smoke.error("push: renewal", err)
+            return
+        await asyncio.sleep(max(0.0, started + WATCH_FOR - time.monotonic()))
+    finally:
+        try:
+            await client.client_destroy(cookie)
+            destroyed = time.monotonic()
+        except Exception as err:
+            smoke.error("push: clientDestroy", err)
+        await asyncio.sleep(AFTER_DESTROY)
+        client.on_push = None
+
+    def rate(start: float, end: float) -> float:
+        n = sum(start <= t < end for t in pushes)
+        return n / (end - start)
+
+    times = [t - started for t in pushes]
+    gaps = [b - a for a, b in pairwise(pushes)]
+    smoke.check(
+        "push: pushes arrive",
+        len(times) >= RENEW_AT / 2,
+        f"{len(times)} in {WATCH_FOR:.0f} s, max gap {max(gaps, default=0):.1f} s",
+    )
+    past_lapse = [t for t in times if t > LAPSE + 2]
+    smoke.check(
+        "push: pushes continue past the 60 s lapse",
+        len(past_lapse) >= (WATCH_FOR - LAPSE - 2) / 2,
+        f"{len(past_lapse)} after {LAPSE + 2:.0f} s, last at "
+        f"{max(times, default=0):.1f} s",
+    )
+    before = rate(started + 2, renewed)
+    after = rate(renewed + 2, started + WATCH_FOR)
+    smoke.check(
+        "push: no duplicate stream after renewal",
+        0 < after <= 1.5 and after <= before * 1.5,
+        f"{before:.2f}/s before, {after:.2f}/s after",
+    )
+    smoke.check("push: every push carries the whole chunk", bad_length == 0)
+    if destroyed is not None:
+        late = sum(t > destroyed + 1.0 for t in pushes)
+        smoke.check("push: pushes stop after clientDestroy", late == 0, str(late))
+    smoke.check("push: pushes for other cookies", True, str(strays))
 
 
 def main() -> int:

@@ -19,7 +19,11 @@ CLU_PORT: Final = DEFAULT_PORT
 TFTP_PORT: Final = DEFAULT_TFTP_PORT
 """UDP port of the CLU's TFTP server."""
 
-POLL_INTERVAL: Final = timedelta(seconds=30)
+RENEW_INTERVAL: Final = timedelta(seconds=40)
+"""How often each push subscription is registered again; the CLU drops one
+after about 60 s without renewal."""
+UNAVAILABLE_AFTER: Final = 2
+"""Failed renewals in a row after which a subscription's entities are unavailable."""
 
 STORAGE_VERSION: Final = 1
 """Version of the cached ``om.lua`` / ``CONFIG.JSON`` store."""

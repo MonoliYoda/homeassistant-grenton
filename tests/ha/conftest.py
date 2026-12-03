@@ -8,8 +8,9 @@ the fakes'. Every fixture that opens a fake requests ``socket_enabled``.
 
 from __future__ import annotations
 
+import asyncio
 import base64
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from unittest.mock import patch
 
@@ -59,6 +60,20 @@ def clu_values() -> dict[str, dict[int, LuaValue]]:
         "PAN0002": {0: 40},
         "ONE0001": {0: 19.25},
     }
+
+
+async def wait_for(hass: HomeAssistant, condition: Callable[[], bool]) -> None:
+    """Wait until ``condition()`` holds, e.g. for a push to arrive over UDP.
+
+    ``hass.async_block_till_done`` does not wait for datagrams in flight.
+    Gives up after two seconds.
+    """
+    async with asyncio.timeout(2):
+        while True:
+            await hass.async_block_till_done()
+            if condition():
+                return
+            await asyncio.sleep(0.01)
 
 
 def store_key(entry: MockConfigEntry) -> str:

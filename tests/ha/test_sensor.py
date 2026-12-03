@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from homeassistant.components.sensor import (
     ATTR_STATE_CLASS,
     SensorDeviceClass,
@@ -18,12 +16,9 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from tests.ha.conftest import wait_for
 from tests.lib.fake_clu import FakeClu
 
 # unique ID → (entity_id, friendly name, unit, device class, state)
@@ -80,14 +75,16 @@ async def test_sensor_reads_only_its_value(
     assert {p for p in pairs if p[0] in EXPECTED} == {(uid, 0) for uid in EXPECTED}
 
 
-async def test_state_follows_poll(
+async def test_state_follows_push(
     hass: HomeAssistant, fake_clu: FakeClu, loaded_entry: MockConfigEntry
 ) -> None:
     fake_clu.objects["PAN0001"][0] = 22
     fake_clu.objects["ONE0001"][0] = None
-    fake_clu.objects["PAN0002"][0] = "not a number"
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=31))
-    await hass.async_block_till_done(wait_background_tasks=True)
+    fake_clu.set_value("PAN0002", 0, "not a number")
+    await wait_for(
+        hass,
+        lambda: hass.states.get("sensor.temp_air_hall_temperature").state == "22",
+    )
 
     assert hass.states.get("sensor.temp_air_hall_temperature").state == "22"
     # nil, or anything that is not a number, is "no value".
