@@ -65,6 +65,13 @@ def clu_values() -> dict[str, dict[int, LuaValue]]:
         # ROLLER_SHUTTER: State, Position (%), MaxTime (ms).
         "ROL0001": {0: 0, 7: 100, 9: 30000},
         "ROL0002": {0: 0, 7: 0, 9: 45000},
+        # DIN: Value, HoldDelay (ms).
+        "DIN0001": {0: 0, 2: 500},
+        "DIN0002": {0: 1, 2: 500},
+        # AnalogIN (class 12 on the analog module): Value (V). The PSU voltages
+        # (POW…) are disabled by default and stay unlisted.
+        "ANA0003": {0: 4.25},
+        "ANA0004": {0: 0},
     }
 
 

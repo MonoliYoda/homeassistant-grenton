@@ -33,6 +33,8 @@ TEMPERATURE_DEADBAND: Final = 0.5
 """°C a temperature must move from the shown value to be published at once."""
 LIGHT_DEADBAND: Final = 5.0
 """Points (%) the panel light level must move to be published at once."""
+VOLTAGE_DEADBAND: Final = 0.1
+"""V an analog input or supply voltage must move to be published at once."""
 
 TEMPERATURE_RANGE: Final = (-55.0, 125.0)
 """°C a temperature sensor can report (the DS18B20's range, inclusive); a

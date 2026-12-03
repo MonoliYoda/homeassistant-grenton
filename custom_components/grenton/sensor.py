@@ -1,4 +1,4 @@
-"""Sensors: touch-panel temperature and light, 1-Wire temperature."""
+"""Sensors: touch-panel temperature and light, 1-Wire temperature, voltages."""
 
 from __future__ import annotations
 
@@ -10,7 +10,12 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfElectricPotential,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -19,11 +24,12 @@ from .const import (
     LIGHT_RANGE,
     TEMPERATURE_DEADBAND,
     TEMPERATURE_RANGE,
+    VOLTAGE_DEADBAND,
 )
 from .coordinator import GrentonConfigEntry, GrentonCoordinator
 from .entity import GrentonEntity
 from .glitch import ValidReading
-from .objects import GrentonObject, ObjectClass
+from .objects import GrentonObject, ObjectClass, Project
 from .throttle import MeasuredValue
 
 PARALLEL_UPDATES = 0
@@ -36,8 +42,9 @@ VALUE = 0
 class SensorKind:
     """How one object class becomes a sensor."""
 
-    suffix: str
-    """Appended to the object name, as before the rewrite (frozen)."""
+    suffix: str | None
+    """Appended to the object name, as before the rewrite (frozen); ``None``
+    for kinds the old integration did not have, named by the object alone."""
     unit: str
     """Unit of measurement (frozen: a change starts a new statistics series)."""
     device_class: SensorDeviceClass | None
@@ -45,7 +52,25 @@ class SensorKind:
     """A change this large is shown at once; smaller ones wait (``throttle.py``)."""
     valid: tuple[float, float] = (-math.inf, math.inf)
     """Readings the sensor can report; others are failed reads (``glitch.py``)."""
+    diagnostic: bool = False
+    """A diagnostic entity, disabled until the user enables it."""
 
+
+ANALOG_IN = SensorKind(
+    None,
+    UnitOfElectricPotential.VOLT,
+    SensorDeviceClass.VOLTAGE,
+    VOLTAGE_DEADBAND,
+)
+"""Class 12 on an analog module: a real analog input."""
+SUPPLY_VOLTAGE = SensorKind(
+    None,
+    UnitOfElectricPotential.VOLT,
+    SensorDeviceClass.VOLTAGE,
+    VOLTAGE_DEADBAND,
+    diagnostic=True,
+)
+"""Class 12 on any other module: the module's power-supply voltage."""
 
 SENSOR_KINDS: dict[int, SensorKind] = {
     ObjectClass.PANEL_SENS_TEMP: SensorKind(
@@ -74,18 +99,32 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data.coordinator
+    project = coordinator.project
     async_add_entities(
-        GrentonSensor(coordinator, obj, SENSOR_KINDS[obj.cls])
-        for obj in coordinator.project.of_class(*SENSOR_KINDS)
+        GrentonSensor(coordinator, obj, _kind(project, obj))
+        for obj in project.of_class(*SENSOR_KINDS, ObjectClass.ANALOG_IN)
     )
+
+
+def _kind(project: Project, obj: GrentonObject) -> SensorKind:
+    """How ``obj`` becomes a sensor.
+
+    Class 12 is an AnalogIN on an analog module and a PowerSupplyVoltage on
+    any other, so it is decided per object, not per class.
+    """
+    if obj.cls == ObjectClass.ANALOG_IN:
+        module = project.module_of(obj)
+        return ANALOG_IN if module is not None and module.is_analog else SUPPLY_VOLTAGE
+    return SENSOR_KINDS[obj.cls]
 
 
 class GrentonSensor(GrentonEntity, SensorEntity):
     """A measuring object. Unique ID: the object id (frozen).
 
-    Named ``<object name> <Temperature|Light>`` and measured in ``°C`` or
-    ``%``, exactly as before the rewrite. Readings outside the sensor's
-    range are failed reads (``glitch.py``); the rest are throttled
+    Temperatures and panel light are named ``<object name> <Temperature|Light>``
+    and measured in ``°C`` or ``%``, exactly as before the rewrite; voltages
+    (class 12) are named by the object alone, in ``V``. Readings outside the
+    sensor's range are failed reads (``glitch.py``); the rest are throttled
     (``throttle.py``). Availability changes show at once.
     """
 
@@ -95,7 +134,11 @@ class GrentonSensor(GrentonEntity, SensorEntity):
         self, coordinator: GrentonCoordinator, obj: GrentonObject, kind: SensorKind
     ) -> None:
         super().__init__(coordinator, obj, pairs=[(obj.id, VALUE)])
-        self._attr_name = f"{obj.name or obj.id} {kind.suffix}"
+        if kind.suffix is not None:
+            self._attr_name = f"{obj.name or obj.id} {kind.suffix}"
+        if kind.diagnostic:
+            self._attr_entity_category = EntityCategory.DIAGNOSTIC
+            self._attr_entity_registry_enabled_default = False
         self._attr_native_unit_of_measurement = kind.unit
         self._attr_device_class = kind.device_class
         self._measured = MeasuredValue(kind.deadband, self.async_write_ha_state)

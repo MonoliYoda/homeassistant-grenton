@@ -58,6 +58,7 @@ from .protocol import LuaParseError, LuaValue, parse_lua
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
     Platform.CLIMATE,
     Platform.COVER,
     Platform.FAN,
