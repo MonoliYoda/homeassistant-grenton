@@ -1,0 +1,12 @@
+call:
+  fields:
+    lua:
+      required: true
+      example: "AllLightsOff()"
+      selector:
+        text:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: grenton

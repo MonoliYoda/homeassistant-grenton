@@ -19,5 +19,36 @@
     "abort": {
       "already_configured": "Device is already configured"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Analog outputs",
+        "description": "Choose the analog outputs that drive a fan's 0–10 V speed input (for example a ventilation unit). A fan's Off writes 0 V. The other outputs are numbers in volts.",
+        "data": {
+          "fans": "Fans"
+        }
+      }
+    },
+    "abort": {
+      "not_loaded": "The integration must be loaded to list its analog outputs.",
+      "no_analog_outputs": "This CLU has no analog outputs."
+    }
+  },
+  "services": {
+    "call": {
+      "name": "Call a Lua function",
+      "description": "Runs one Lua call on the CLU, such as a user function, and returns its reply. Administrators only.",
+      "fields": {
+        "lua": {
+          "name": "Lua call",
+          "description": "One call on a single line: Function(...) or OBJECT:method(...)."
+        },
+        "config_entry_id": {
+          "name": "CLU",
+          "description": "The CLU to call. Needed only when more than one is set up."
+        }
+      }
+    }
   }
 }

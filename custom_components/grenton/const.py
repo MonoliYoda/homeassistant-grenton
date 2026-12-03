@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import Final
 
@@ -41,6 +42,17 @@ LIGHT_RANGE: Final = (0.0, 100.0)
 GLITCH_HOLD: Final = 300.0
 """Seconds a failed read keeps the last value shown before the reading counts
 as failed (unavailable, or no current temperature)."""
+
+CONF_FANS: Final = "fans"
+"""Options key: ids of the AnalogOUT objects shown as fans instead of numbers."""
+
+SERVICE_CALL: Final = "call"
+ATTR_LUA: Final = "lua"
+CALL_PATTERN: Final = re.compile(
+    r"[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_]*)?\(.*\)"
+)
+"""What ``grenton.call`` accepts (whole string): one call such as ``Func()``
+or ``OBJ:method(...)``, on a single line."""
 
 STORAGE_VERSION: Final = 1
 """Version of the cached ``om.lua`` / ``CONFIG.JSON`` store."""

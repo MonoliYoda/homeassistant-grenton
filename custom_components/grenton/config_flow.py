@@ -6,14 +6,32 @@ import logging
 from typing import Any
 
 import voluptuous as vol
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
 from homeassistant.const import CONF_HOST
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
 from .client import GrentonError
-from .const import CONF_ENCRYPTION_KEY, CONF_INIT_VECTOR, DOMAIN
-from .coordinator import async_read_clu_file, create_client
-from .objects import CONFIG_JSON_PATH, CluConfig, ObjectsParseError, parse_config
+from .const import CONF_ENCRYPTION_KEY, CONF_FANS, CONF_INIT_VECTOR, DOMAIN
+from .coordinator import GrentonConfigEntry, async_read_clu_file, create_client
+from .objects import (
+    CONFIG_JSON_PATH,
+    CluConfig,
+    ObjectClass,
+    ObjectsParseError,
+    parse_config,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +79,11 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: GrentonConfigEntry) -> GrentonOptionsFlow:
+        return GrentonOptionsFlow()
+
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
@@ -92,3 +115,46 @@ class GrentonConfigFlow(ConfigFlow, domain=DOMAIN):
             ),
             errors=errors,
         )
+
+
+class GrentonOptionsFlow(OptionsFlowWithReload):
+    """Choose which analog outputs are fans; the rest are numbers.
+
+    Saving a changed choice reloads the entry, which moves the outputs between
+    the two platforms.
+    """
+
+    config_entry: GrentonConfigEntry
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        if self.config_entry.state is not ConfigEntryState.LOADED:
+            return self.async_abort(reason="not_loaded")
+        project = self.config_entry.runtime_data.project
+        outputs = list(project.of_class(ObjectClass.ANALOG_OUT))
+        if not outputs:
+            return self.async_abort(reason="no_analog_outputs")
+
+        if user_input is not None:
+            return self.async_create_entry(
+                data={**self.config_entry.options, CONF_FANS: user_input[CONF_FANS]}
+            )
+
+        ids = {obj.id for obj in outputs}
+        chosen = [i for i in self.config_entry.options.get(CONF_FANS, []) if i in ids]
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_FANS, default=chosen): SelectSelector(
+                    SelectSelectorConfig(
+                        options=[
+                            SelectOptionDict(value=obj.id, label=obj.name or obj.id)
+                            for obj in outputs
+                        ],
+                        multiple=True,
+                        mode=SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

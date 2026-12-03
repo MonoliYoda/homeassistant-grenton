@@ -5,16 +5,37 @@ from __future__ import annotations
 import base64
 import logging
 
-from homeassistant.const import CONF_HOST, Platform
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+import voluptuous as vol
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_CONFIG_ENTRY_ID, CONF_HOST, Platform
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import (
+    ConfigEntryError,
+    ConfigEntryNotReady,
+    HomeAssistantError,
+    ServiceValidationError,
+)
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.storage import Store
+from homeassistant.helpers.typing import ConfigType
 
-from .client import GrentonClient, GrentonError
+from .client import GrentonClient, GrentonError, RequestTooLarge
 from .const import (
+    ATTR_LUA,
+    CALL_PATTERN,
     CONF_ENCRYPTION_KEY,
+    CONF_FANS,
     CONF_INIT_VECTOR,
     DOMAIN,
+    SERVICE_CALL,
     STORAGE_VERSION,
 )
 from .coordinator import (
@@ -27,22 +48,107 @@ from .coordinator import (
 from .objects import (
     CONFIG_JSON_PATH,
     OM_LUA_PATH,
+    ObjectClass,
     ObjectsParseError,
     Project,
     parse_project,
 )
+from .protocol import LuaParseError, LuaValue, parse_lua
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.CLIMATE,
+    Platform.FAN,
     Platform.LIGHT,
+    Platform.NUMBER,
     Platform.SENSOR,
     Platform.SWITCH,
 ]
 
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+def _valid_call(value: str) -> str:
+    if not CALL_PATTERN.fullmatch(value):
+        raise vol.Invalid(
+            "expected one call on a single line, such as Function() or "
+            "OBJECT:method(...)"
+        )
+    return value
+
+
+CALL_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_LUA): vol.All(cv.string, _valid_call),
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+    }
+)
+
 type CachedFiles = dict[str, str]
 """``om_lua`` and ``config_json``, each the raw file in base64."""
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the integration's services."""
+
+    async def async_call(call: ServiceCall) -> ServiceResponse:
+        return {"result": await _async_call_lua(hass, call)}
+
+    async_register_admin_service(
+        hass,
+        DOMAIN,
+        SERVICE_CALL,
+        async_call,
+        schema=CALL_SCHEMA,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    return True
+
+
+async def _async_call_lua(hass: HomeAssistant, call: ServiceCall) -> LuaValue:
+    """Run ``grenton.call``'s Lua call once (never retried) and return the reply.
+
+    The reply is parsed as a Lua value; one that does not parse is returned as
+    the raw text.
+    """
+    entry = _service_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
+    lua: str = call.data[ATTR_LUA]
+    try:
+        raw = await entry.runtime_data.client.request(lua, retry=False)
+    except RequestTooLarge as err:
+        raise ServiceValidationError(f"{lua[:60]!r} is too long: {err}") from err
+    except GrentonError as err:
+        # The CLU answers nothing at all to a call on an unknown object or
+        # function, so a timeout usually means the call itself is wrong.
+        raise HomeAssistantError(
+            f"The CLU did not answer {lua[:60]!r} ({err}); "
+            "check that the function or object exists"
+        ) from err
+    try:
+        return parse_lua(raw)
+    except LuaParseError:
+        return raw
+
+
+@callback
+def _service_entry(hass: HomeAssistant, entry_id: str | None) -> GrentonConfigEntry:
+    """The loaded entry a service call is for: the one given, or the only one."""
+    if entry_id is not None:
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.domain != DOMAIN:
+            raise ServiceValidationError(f"No Grenton CLU with entry id {entry_id}")
+        if entry.state is not ConfigEntryState.LOADED:
+            raise ServiceValidationError(f"The Grenton CLU {entry.title} is not loaded")
+        return entry
+    loaded = hass.config_entries.async_loaded_entries(DOMAIN)
+    if not loaded:
+        raise ServiceValidationError("No Grenton CLU is loaded")
+    if len(loaded) > 1:
+        raise ServiceValidationError(
+            f"{len(loaded)} Grenton CLUs are loaded; give {ATTR_CONFIG_ENTRY_ID}"
+        )
+    return loaded[0]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GrentonConfigEntry) -> bool:
@@ -72,6 +178,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: GrentonConfigEntry) -> b
     entry.runtime_data = GrentonRuntimeData(
         client=client, project=project, coordinator=coordinator
     )
+    _async_remove_switched_outputs(hass, entry, project)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_start_push()
     return True
@@ -137,6 +244,27 @@ async def _async_discover(
         }
     )
     return project
+
+
+@callback
+def _async_remove_switched_outputs(
+    hass: HomeAssistant, entry: GrentonConfigEntry, project: Project
+) -> None:
+    """Drop the registry entry an AnalogOUT left behind on the other platform.
+
+    Each AnalogOUT is a fan or a number, by the options, under the same unique
+    ID; after the choice changes, the old entity would linger as unavailable.
+    """
+    fans = set(entry.options.get(CONF_FANS, []))
+    registry = er.async_get(hass)
+    for obj in project.of_class(ObjectClass.ANALOG_OUT):
+        other = Platform.NUMBER if obj.id in fans else Platform.FAN
+        entity_id = registry.async_get_entity_id(other, DOMAIN, obj.id)
+        if entity_id is None:
+            continue
+        stale = registry.async_get(entity_id)
+        if stale is not None and stale.config_entry_id == entry.entry_id:
+            registry.async_remove(entity_id)
 
 
 def _async_adopt_unique_id(

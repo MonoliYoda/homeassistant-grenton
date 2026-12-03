@@ -59,6 +59,9 @@ def clu_values() -> dict[str, dict[int, LuaValue]]:
         "PAN0001": {0: 21.5},
         "PAN0002": {0: 40},
         "ONE0001": {0: 19.25},
+        # AnalogOUT: Value (V), MinValue, MaxValue.
+        "ANA0001": {0: 0, 4: 0, 5: 10},
+        "ANA0002": {0: 2.5, 4: 0, 5: 10},
     }
 
 
