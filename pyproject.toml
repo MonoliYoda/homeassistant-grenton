@@ -1,0 +1,47 @@
+# Tool configuration only: the integration ships as custom_components/grenton,
+# not as a Python package.
+
+[tool.ruff]
+target-version = "py313"
+line-length = 88
+# Legacy code that later stages of the async rewrite replace. Each stage removes
+# its own entries when it rewrites the file; nothing new is ever added here.
+extend-exclude = [
+    "custom_components/grenton/__init__.py",     # Stage 4
+    "custom_components/grenton/config_flow.py",  # Stage 4
+    "custom_components/grenton/const.py",        # Stage 4
+    "custom_components/grenton/grenton.py",      # Stage 4 (deleted)
+    "custom_components/grenton/switch.py",       # Stage 4
+    "custom_components/grenton/sensor.py",       # Stage 5
+    "custom_components/grenton/light.py",        # Stage 5
+    "custom_components/grenton/climate.py",      # Stage 5
+]
+
+[tool.ruff.lint]
+select = [
+    "E",      # pycodestyle errors
+    "W",      # pycodestyle warnings
+    "F",      # pyflakes
+    "I",      # isort
+    "UP",     # pyupgrade
+    "B",      # bugbear
+    "SIM",    # simplify
+    "ASYNC",  # blocking calls in async code
+    "RUF",    # ruff-specific
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# tests/lib and tests/ha share module basenames (test_harness.py, ...) without
+# __init__.py files; importlib mode keeps them apart.
+addopts = "--import-mode=importlib"
+# Makes `custom_components` importable, both for the Home Assistant loader and
+# for library tests that import the protocol layer directly.
+pythonpath = ["."]
+# Used by pytest-asyncio, which pytest-homeassistant-custom-component installs
+# in the CI container. A plain local pytest without it warns and ignores these.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
