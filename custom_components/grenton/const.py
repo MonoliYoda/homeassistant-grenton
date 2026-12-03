@@ -33,5 +33,14 @@ TEMPERATURE_DEADBAND: Final = 0.5
 LIGHT_DEADBAND: Final = 5.0
 """Points (%) the panel light level must move to be published at once."""
 
+TEMPERATURE_RANGE: Final = (-55.0, 125.0)
+"""°C a temperature sensor can report (the DS18B20's range, inclusive); a
+reading outside it is a failed read (see ``glitch.py``), e.g. 1-Wire's -255."""
+LIGHT_RANGE: Final = (0.0, 100.0)
+"""% the panel light sensor can report (inclusive)."""
+GLITCH_HOLD: Final = 300.0
+"""Seconds a failed read keeps the last value shown before the reading counts
+as failed (unavailable, or no current temperature)."""
+
 STORAGE_VERSION: Final = 1
 """Version of the cached ``om.lua`` / ``CONFIG.JSON`` store."""

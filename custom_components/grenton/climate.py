@@ -12,7 +12,10 @@ The target shown is the PointValue (F3) in ``heat`` and the thermostat's own
 TargetTemp (F12) in ``auto``.
 
 The current temperature (F14) is a measured value and is throttled like the
-temperature sensors (``throttle.py``). Everything else shows at once, and a
+temperature sensors (``throttle.py``), after the same range check
+(``glitch.py``): a failed read keeps the last current temperature shown, and
+once reads have failed for ``GLITCH_HOLD`` the current temperature is ``None``
+(the thermostat itself stays available). Everything else shows at once, and a
 state written for any other change carries the latest current temperature.
 """
 
@@ -32,9 +35,10 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import TEMPERATURE_DEADBAND
+from .const import TEMPERATURE_DEADBAND, TEMPERATURE_RANGE
 from .coordinator import GrentonConfigEntry, GrentonCoordinator
 from .entity import GrentonEntity
+from .glitch import ValidReading
 from .objects import GrentonObject, ObjectClass
 from .protocol import LuaValue, to_lua
 from .throttle import MeasuredValue
@@ -101,34 +105,51 @@ class GrentonThermostat(GrentonEntity, ClimateEntity):
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = PRESET_HOME
         self._current = MeasuredValue(TEMPERATURE_DEADBAND, self.async_write_ha_state)
+        self._valid = ValidReading(TEMPERATURE_RANGE, obj.id, self._async_read_failed)
         self._written: tuple[object, ...] | None = None
         """Availability and the unthrottled attributes as last written."""
         self._update_from_values()
 
     @property
     def current_temperature(self) -> float | None:
-        return self._current.value
+        return None if self._valid.failed else self._current.value
+
+    def _accept(self, reading: float | None) -> bool:
+        return self._valid.accept(
+            self.hass, reading, holding=self._current.value is not None
+        )
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         self.async_on_remove(self._current.cancel)
-        self._current.offer(self.hass, _number(self.feature(CURRENT_TEMP)))
+        self.async_on_remove(self._valid.cancel)
+        if self._accept(reading := _number(self.feature(CURRENT_TEMP))):
+            self._current.offer(self.hass, reading)
         self._written = self._unthrottled()
 
     @callback
     def _handle_coordinator_update(self) -> None:
         self._update_from_values()
         reading = _number(self.feature(CURRENT_TEMP))
+        accepted = self._accept(reading)
         if (unthrottled := self._unthrottled()) != self._written:
             self._written = unthrottled
-            self._current.publish(self.hass, reading)
+            if accepted:
+                self._current.publish(self.hass, reading)
             self.async_write_ha_state()
-        elif self._current.offer(self.hass, reading):
+        elif accepted and self._current.offer(self.hass, reading):
             self.async_write_ha_state()
+
+    @callback
+    def _async_read_failed(self) -> None:
+        """Current-temperature reads kept failing: show none from now."""
+        self._written = self._unthrottled()
+        self.async_write_ha_state()
 
     def _unthrottled(self) -> tuple[object, ...]:
         return (
             self.available,
+            self._valid.failed,
             self._attr_hvac_mode,
             self._attr_hvac_action,
             self._attr_preset_mode,
