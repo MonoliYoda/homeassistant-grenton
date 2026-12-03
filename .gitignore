@@ -14,3 +14,8 @@ __pycache__/
 venv/
 .trunk/
 .vscode/
+
+# Claude Code working files: plans and notes quote house data (object IDs, names)
+CLAUDE.md
+.claude/
+docs/plans/
