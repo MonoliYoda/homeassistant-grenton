@@ -10,6 +10,10 @@ The mode and preset mapping is the one the integration had before the rewrite:
 
 The target shown is the PointValue (F3) in ``heat`` and the thermostat's own
 TargetTemp (F12) in ``auto``.
+
+The current temperature (F14) is a measured value and is throttled like the
+temperature sensors (``throttle.py``). Everything else shows at once, and a
+state written for any other change carries the latest current temperature.
 """
 
 from __future__ import annotations
@@ -28,10 +32,12 @@ from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import TEMPERATURE_DEADBAND
 from .coordinator import GrentonConfigEntry, GrentonCoordinator
 from .entity import GrentonEntity
 from .objects import GrentonObject, ObjectClass
 from .protocol import LuaValue, to_lua
+from .throttle import MeasuredValue
 
 PARALLEL_UPDATES = 0
 
@@ -94,16 +100,43 @@ class GrentonThermostat(GrentonEntity, ClimateEntity):
         self._attr_preset_modes = [PRESET_HOME, PRESET_AWAY]
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = PRESET_HOME
+        self._current = MeasuredValue(TEMPERATURE_DEADBAND, self.async_write_ha_state)
+        self._written: tuple[object, ...] | None = None
+        """Availability and the unthrottled attributes as last written."""
         self._update_from_values()
+
+    @property
+    def current_temperature(self) -> float | None:
+        return self._current.value
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._current.cancel)
+        self._current.offer(self.hass, _number(self.feature(CURRENT_TEMP)))
+        self._written = self._unthrottled()
 
     @callback
     def _handle_coordinator_update(self) -> None:
         self._update_from_values()
-        super()._handle_coordinator_update()
+        reading = _number(self.feature(CURRENT_TEMP))
+        if (unthrottled := self._unthrottled()) != self._written:
+            self._written = unthrottled
+            self._current.publish(self.hass, reading)
+            self.async_write_ha_state()
+        elif self._current.offer(self.hass, reading):
+            self.async_write_ha_state()
+
+    def _unthrottled(self) -> tuple[object, ...]:
+        return (
+            self.available,
+            self._attr_hvac_mode,
+            self._attr_hvac_action,
+            self._attr_preset_mode,
+            self._attr_target_temperature,
+        )
 
     def _update_from_values(self) -> None:
-        """Map the thermostat's features onto Home Assistant's climate model."""
-        self._attr_current_temperature = _number(self.feature(CURRENT_TEMP))
+        """Map the thermostat's features (all but the current temperature)."""
         self._attr_target_temperature = _number(self.feature(POINT_VALUE))
         state = _number(self.feature(STATE))
         if state is None:

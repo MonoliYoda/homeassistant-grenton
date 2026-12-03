@@ -25,5 +25,13 @@ after about 60 s without renewal."""
 UNAVAILABLE_AFTER: Final = 2
 """Failed renewals in a row after which a subscription's entities are unavailable."""
 
+MEASURED_INTERVAL: Final = 30.0
+"""Seconds a measured value may be held back before its latest reading is
+published (see ``throttle.py``)."""
+TEMPERATURE_DEADBAND: Final = 0.5
+"""°C a temperature must move from the shown value to be published at once."""
+LIGHT_DEADBAND: Final = 5.0
+"""Points (%) the panel light level must move to be published at once."""
+
 STORAGE_VERSION: Final = 1
 """Version of the cached ``om.lua`` / ``CONFIG.JSON`` store."""

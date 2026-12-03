@@ -7,6 +7,7 @@ mounted read-write at ``/out``. Standard library only.
 
     verify_deploy.py snapshot <name>          before a release
     verify_deploy.py verify --snapshot <name> after it (>= 2 min after start)
+    verify_deploy.py rates                    recorder write rate per entity
 
 ``snapshot`` records, for every ``grenton`` entity in the entity registry, its
 domain, entity_id, friendly name and units (from the latest recorder state, the
@@ -27,6 +28,10 @@ fails (exit 1) if, compared with the snapshot:
 Unique IDs not in the snapshot are listed as new, not failures. ``unknown``
 states are warnings. Running ``verify`` less than two minutes after the start
 exits 2 without a verdict.
+
+``rates`` prints, for every ``grenton`` entity, the state rows the recorder
+wrote from two minutes after Home Assistant started until now, per minute,
+busiest first (exits 2 within those two minutes).
 
 Everything is read-only: the recorder database is opened with ``mode=ro``.
 """
@@ -130,6 +135,19 @@ def ha_start(db: sqlite3.Connection) -> float:
     if start.tzinfo is None:
         start = start.replace(tzinfo=UTC)
     return start.timestamp()
+
+
+def rows_since(db: sqlite3.Connection, entity_id: str, since: float) -> int:
+    """Number of state rows recorded for ``entity_id`` from ``since`` on."""
+    row = db.execute(
+        """
+        SELECT COUNT(*) FROM states s
+        JOIN states_meta m ON m.metadata_id = s.metadata_id
+        WHERE m.entity_id = ? AND s.last_updated_ts >= ?
+        """,
+        (entity_id, since),
+    ).fetchone()
+    return int(row[0])
 
 
 def describe(db: sqlite3.Connection, entry: dict[str, Any]) -> dict[str, Any]:
@@ -236,6 +254,39 @@ def cmd_verify(name: str) -> int:
     return EXIT_FAILED if failures else EXIT_OK
 
 
+def cmd_rates() -> int:
+    entries = registry_entries()
+    now = time.time()
+    with connect() as db:
+        start = ha_start(db)
+        since = start + GRACE
+        if now < since:
+            print(
+                f"too early: Home Assistant started {now - start:.0f} s ago; "
+                f"run again in {since - now:.0f} s"
+            )
+            return EXIT_NOT_YET
+        minutes = (now - since) / 60
+        counts = {
+            uid: rows_since(db, e["entity_id"], since) for uid, e in entries.items()
+        }
+    started = datetime.fromtimestamp(start, UTC).isoformat(timespec="seconds")
+    print(
+        f"Home Assistant started {started}; counting rows over the last "
+        f"{minutes:.1f} min (from {GRACE:.0f} s after the start)"
+    )
+    print(f"{'unique_id':<14} {'entity_id':<48} {'rows':>6} {'rows/min':>9}")
+    for uid in sorted(counts, key=lambda u: (-counts[u], u)):
+        rate = counts[uid] / minutes if minutes else 0.0
+        print(
+            f"{uid:<14} {entries[uid]['entity_id']:<48} {counts[uid]:>6} {rate:>9.1f}"
+        )
+    total = sum(counts.values())
+    rate = total / minutes if minutes else 0.0
+    print(f"\n{len(counts)} entities, {total} rows, {rate:.1f} rows/min in all")
+    return EXIT_OK
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="verify_deploy.py")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -243,9 +294,12 @@ def main(argv: list[str]) -> int:
     snap.add_argument("name")
     ver = sub.add_parser("verify", help="compare entities with a snapshot")
     ver.add_argument("--snapshot", required=True)
+    sub.add_parser("rates", help="recorder state rows per minute per entity")
     args = parser.parse_args(argv)
     if args.command == "snapshot":
         return cmd_snapshot(args.name)
+    if args.command == "rates":
+        return cmd_rates()
     return cmd_verify(args.snapshot)
 
 

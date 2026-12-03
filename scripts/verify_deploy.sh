@@ -3,6 +3,7 @@
 #
 #   bash scripts/verify_deploy.sh snapshot <name>           before a release
 #   bash scripts/verify_deploy.sh verify --snapshot <name>  after it
+#   bash scripts/verify_deploy.sh rates                     recorder rows/min
 #
 # Ships scripts/verify_deploy.py to a scratch directory under ~/grenton-deploy/
 # on Hades and runs it there in a container from the Home Assistant image
