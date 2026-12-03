@@ -1,0 +1,76 @@
+{
+ "sn": 1,
+ "mac": "02:00:00:00:00:01",
+ "hwType": 19,
+ "hwVer": 1,
+ "fwType": 3,
+ "fwApiVer": 100,
+ "fwVer": "1.2.3-0001",
+ "status": "OK",
+ "tfbusDevices": [
+  {
+   "sn": 100000001,
+   "hwType": 21,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "1.0.0",
+   "status": "OK"
+  },
+  {
+   "sn": 100000002,
+   "hwType": 30,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "1.0.1",
+   "status": "OK"
+  },
+  {
+   "sn": 100000003,
+   "hwType": 24,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "1.0.2",
+   "status": "OK"
+  },
+  {
+   "sn": 100000004,
+   "hwType": 25,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "1.0.3",
+   "status": "OK"
+  },
+  {
+   "sn": 100000005,
+   "hwType": 28,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "1.0.4",
+   "status": "OK"
+  },
+  {
+   "sn": 100000006,
+   "hwType": 42,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "2.0.0",
+   "status": "OK"
+  },
+  {
+   "sn": 100000099,
+   "hwType": 21,
+   "hwVer": 1,
+   "fwType": 2,
+   "fwApiVer": 1,
+   "fwVer": "1.0.0",
+   "status": "OK"
+  }
+ ],
+ "zwaveDevices": []
+}
