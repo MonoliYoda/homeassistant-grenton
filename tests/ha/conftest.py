@@ -62,6 +62,9 @@ def clu_values() -> dict[str, dict[int, LuaValue]]:
         # AnalogOUT: Value (V), MinValue, MaxValue.
         "ANA0001": {0: 0, 4: 0, 5: 10},
         "ANA0002": {0: 2.5, 4: 0, 5: 10},
+        # ROLLER_SHUTTER: State, Position (%), MaxTime (ms).
+        "ROL0001": {0: 0, 7: 100, 9: 30000},
+        "ROL0002": {0: 0, 7: 0, 9: 45000},
     }
 
 
