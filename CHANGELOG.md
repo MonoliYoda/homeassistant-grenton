@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.1
+
+Quieter, cleaner sensor history. Entity IDs, names and units are unchanged.
+
+- **Measurements are throttled.** A sensor reading, or a thermostat's current
+  temperature, that only dithers in its last digit is published at most every
+  30 seconds; a change of 0.5 °C (or 5 for a panel's light sensor) or more
+  still shows at once. Before this, a temperature flickering by 0.1 °C wrote a
+  new history row every second. Thermostat modes, set points, switches, lights
+  and availability still update immediately.
+- **Impossible readings are ignored.** A failed sensor read (the CLU reports
+  -255) no longer lands in history as a temperature. The last good value keeps
+  showing; if the fault lasts 5 minutes the sensor goes unavailable (a
+  thermostat keeps working and shows no current temperature) until a valid
+  reading returns.
+
 ## 1.1.0
 
 A rewrite of how the integration talks to the CLU. Existing entities keep their
